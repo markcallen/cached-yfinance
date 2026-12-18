@@ -149,7 +149,7 @@ def test_audit_treats_null_close_as_gap_and_rejects_unsupported_interval() -> No
         check_cache_gaps(cache, ["SPCX"], "1wk", days=1)
 
 
-def test_gap_check_cli_exits_nonzero_for_missing_bars(
+def test_gap_check_cli_reports_missing_bars_without_failing(
     monkeypatch, tmp_path, capsys
 ) -> None:
     config = tmp_path / "collector.json"
@@ -163,8 +163,10 @@ def test_gap_check_cli_exits_nonzero_for_missing_bars(
         now=datetime(2026, 10, 31, 12, 0, tzinfo=ZoneInfo("America/New_York")),
     )
 
-    assert result == 1
-    assert "SPCX 2026-10-30 1m: missing 390/390 bars" in capsys.readouterr().out
+    assert result == 0
+    output = capsys.readouterr().out
+    assert "SPCX 2026-10-30 1m: missing 390/390 bars" in output
+    assert "WARNING: Gap audit found 1 affected ticker-sessions" in output
 
 
 def test_gap_check_cli_distinguishes_cache_read_failure(

@@ -79,32 +79,36 @@ session or one that is never requested again requires an explicit backfill.
 To audit a collector cache without changing it, run
 `python tools/cache_gap_check.py --config tools/ticker_collector_config.json --days 30`.
 The check uses the configured interval and NYSE calendar, excludes the current
-day, and exits with status 1 when it finds missing bars. It supports minute and
-hour intervals plus `1d`; unsupported intervals fail with a clear error.
+day, and logs a warning when it finds missing bars. A completed scan exits with
+status 0, including when gaps exist. Cache read and configuration errors exit
+with status 2. It supports minute and hour intervals plus `1d`; unsupported
+intervals fail with a clear error.
 
 To repair gaps from a fresh report, run the check with
 `--json-output /tmp/gaps.json`, then run
 `python tools/cache_gap_repair.py --config tools/ticker_collector_config.json --report /tmp/gaps.json`.
 The repair command tries the newest affected sessions first, up to 200 per run.
 It merges valid downloaded bars into the archive only when that reduces the
-gap count, and exits nonzero if any gaps remain. Yahoo may not serve older
+gap count. Yahoo may not serve older
 intraday bars. One-minute sessions beyond Yahoo's safe full-session window are
 reported as provider unavailable without a futile download. Missing bars that
-Yahoo still omits are reported separately from operational errors. All remain
-in the 30-day audit for manual recovery; no prices are synthesized.
+Yahoo still omits and sessions outside its retrieval window remain unresolved
+data-quality warnings, but do not fail the Job. Fetch, response-validation,
+cache-write, stale-report, and deferred-session errors still fail the Job. All
+gaps remain in the 30-day audit for manual recovery; no prices are synthesized.
 
 Yahoo sometimes has no usable one-minute bar even for a valid trading minute:
 its chart response can contain a timestamp with null price fields. It also
 rejects one-minute requests beyond its rolling history limit. The repair cannot
 fill either kind of gap from Yahoo. It preserves the existing archive, continues
-with other sessions, and exits with status 1 if any gaps remain. A Kubernetes
-repair Job therefore shows `Failed` even when it successfully filled other
-sessions. Check the final `provider_missing`, `provider_unavailable`, and
-`operational_error` counts in the Job log to distinguish unavailable Yahoo data
-from a fetch or cache error. Retry in-window gaps if Yahoo later supplies the
-bar; use a verified independent source for bars Yahoo cannot supply. A later
-clean audit can also mean a gap aged out of the 30-day check; it does not mean
-the older archive was repaired.
+with other sessions, and logs the unresolved ticker-session count. Check the
+final `provider_missing`, `provider_unavailable`, and `operational_error` counts
+in the Job log: a successful Job with provider warnings does not mean the
+archive is complete. Monitor those counts or review the logs; Job status alone
+only indicates whether the scan and repair ran correctly. Retry in-window gaps
+if Yahoo later supplies the bar; use a verified independent source for bars
+Yahoo cannot supply. A later clean audit can also mean a gap aged out of the
+30-day check; it does not mean the older archive was repaired.
 
 ## 📦 Installation
 
