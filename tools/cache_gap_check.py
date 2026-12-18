@@ -72,8 +72,8 @@ def main(argv: Sequence[str] | None = None, *, now: datetime | None = None) -> i
             f"last {finding.last_missing.isoformat()})"
         )
     if findings:
-        print(f"Gap audit found {len(findings)} affected ticker-sessions")
-        return 1
+        print(f"WARNING: Gap audit found {len(findings)} affected ticker-sessions")
+        return 0
     print(f"Gap audit found no gaps across {args.days} calendar days")
     return 0
 

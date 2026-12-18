@@ -204,7 +204,7 @@ def test_cli_consumes_fresh_audit_report_and_repairs(
         ["--config", str(config), "--report", str(report)], now=now
     )
 
-    assert audit_status == 1
+    assert audit_status == 0
     assert repair_status == 0
     assert cache.stores == 1
     assert json.loads(report.read_text())["findings"] == [
@@ -268,7 +268,7 @@ def test_commands_accept_collector_defaults(monkeypatch, tmp_path) -> None:
             ["--config", str(config), "--days", "1", "--json-output", str(report)],
             now=now,
         )
-        == 1
+        == 0
     )
     assert (
         cache_gap_repair.main(
@@ -323,12 +323,13 @@ def test_repair_skips_out_of_provider_window_and_reports_unresolved(
         cache_gap_repair.main(
             ["--config", str(config), "--report", str(report)], now=now
         )
-        == 1
+        == 0
     )
     output = capsys.readouterr().out
     assert calls == [date(2026, 10, 30)]
     assert "outside Yahoo" in output
     assert "provider_unavailable=1" in output
+    assert "WARNING: Gap repair left 1 ticker-sessions unresolved" in output
     assert "repaired=1" in output
 
 
@@ -359,7 +360,8 @@ def test_repair_reports_bar_still_missing_from_provider(
         "2026-10-07 09:30", periods=390, freq="min", tz="America/New_York"
     )
     missing_bar = pd.Timestamp("2026-10-07 12:42", tz="America/New_York")
-    frame = pd.DataFrame({"Close": [100.0] * 389}, index=times.drop(missing_bar))
+    frame = pd.DataFrame({"Close": [100.0] * 390}, index=times)
+    frame.loc[missing_bar, "Close"] = float("nan")
     cache = MemoryCache({CacheKey("AAPL", "1m", date(2026, 10, 7)): frame})
     monkeypatch.setattr(cache_gap_repair, "create_cache", lambda _: cache)
     monkeypatch.setattr(cache_gap_repair, "fetch_yahoo_session", lambda *_: frame)
@@ -368,12 +370,50 @@ def test_repair_reports_bar_still_missing_from_provider(
         cache_gap_repair.main(
             ["--config", str(config), "--report", str(report)], now=now
         )
-        == 1
+        == 0
     )
     output = capsys.readouterr().out
     assert "missing 1 -> 1 bars" in output
     assert "provider_missing=1" in output
+    assert "WARNING: Gap repair left 1 ticker-sessions unresolved" in output
     assert cache.stores == 0
+
+
+def test_provider_fetch_error_still_fails_job(monkeypatch, tmp_path, capsys) -> None:
+    now = datetime(2026, 10, 31, 12, 0, tzinfo=ZoneInfo("America/New_York"))
+    config = tmp_path / "collector.json"
+    report = tmp_path / "gaps.json"
+    config.write_text(json.dumps({"tickers": ["IWM"], "interval": "1m"}))
+    report.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "generated_at": now.isoformat(),
+                "days": 1,
+                "calendar": "NYSE",
+                "timezone": "America/New_York",
+                "interval": "1m",
+                "tickers": ["IWM"],
+                "findings": [{"symbol": "IWM", "day": "2026-10-30"}],
+            }
+        )
+    )
+    monkeypatch.setattr(cache_gap_repair, "create_cache", lambda _: MemoryCache({}))
+
+    def fetch_error(*_):
+        raise ConnectionError("Yahoo request timed out")
+
+    monkeypatch.setattr(cache_gap_repair, "fetch_yahoo_session", fetch_error)
+    assert (
+        cache_gap_repair.main(
+            ["--config", str(config), "--report", str(report)], now=now
+        )
+        == 1
+    )
+    output = capsys.readouterr().out
+    assert "operational_error=1" in output
+    assert "provider_missing=0" in output
+    assert "WARNING: Gap repair left" not in output
 
 
 def test_cache_write_failure_is_operational_not_provider_missing(

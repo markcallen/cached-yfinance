@@ -248,18 +248,22 @@ for symbol in ["SPY", "QQQ", "IWM"]:
 - **Read-Only Gap Audit:** A separate check inspects the previous 30 calendar
   days of completed NYSE sessions for the configured symbols and bar interval.
   It reports missing archived days, missing interval-aligned bars, and null
-  closes; it exits nonzero when a gap exists and never fetches or writes prices.
+  closes as data-quality warnings. A completed scan succeeds even with gaps;
+  cache-read or configuration errors fail. It never fetches or writes prices.
   Intraday minute/hour intervals and one-day bars are supported.
 - **Gap Repair:** A follow-on command consumes a fresh JSON gap report and
   refetches affected ticker-sessions, newest first. It keeps existing bars and
   writes an archive only when valid fetched data reduces missing bars. It
-  reports unresolved gaps and exits nonzero; a run can cap the number of
-  sessions attempted. For one-minute Yahoo requests, sessions outside the
+  reports unresolved gaps as data-quality warnings when Yahoo does not supply
+  valid bars. A run can cap the number of sessions attempted. For one-minute
+  Yahoo requests, sessions outside the
   full-session retrieval window are left untouched and reported as provider
   unavailable. In-window sessions whose bars Yahoo omits remain visible as
   provider missing; fetch, data validation, and cache-write failures are
-  reported as operational errors. The audit itself remains read-only across
-  30 calendar days.
+  reported as operational errors and fail the Job. Invalid reports and
+  deferred sessions also fail the Job. Provider warnings do not imply a
+  complete archive and must remain visible in logs or monitoring. The audit
+  itself remains read-only across 30 calendar days.
 - **Retrieval Compatibility:** Price data retains the established
   `symbol/interval/YYYY/MM/YYYY-MM-DD-interval.parquet` and JSON metadata key
   layout and remains readable through `S3Cache`.

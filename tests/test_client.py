@@ -422,29 +422,36 @@ class TestCachedYFClient:
         self, cache: FileSystemCache
     ) -> None:
         client = CachedYFClient(cache)
-        key = CacheKey("SPCX", "1m", date(2026, 10, 30))
+        session_day, market_close = _recent_completed_nyse_sessions(
+            pd.Timestamp.now(tz="UTC")
+        )[-1]
+        stale_bar = market_close - pd.Timedelta(minutes=87)
+        final_bar = market_close - pd.Timedelta(minutes=1)
+        key = CacheKey("SPCX", "1m", session_day)
         partial = pd.DataFrame(
             {"Close": [100.0]},
-            index=pd.DatetimeIndex(["2026-10-30 18:33:00+00:00"]),
+            index=pd.DatetimeIndex([stale_bar]),
         )
         complete = pd.DataFrame(
             {"Close": [100.0, 101.0]},
-            index=pd.DatetimeIndex(
-                ["2026-10-30 18:33:00+00:00", "2026-10-30 19:59:00+00:00"]
-            ),
+            index=pd.DatetimeIndex([stale_bar, final_bar]),
         )
         cache.store(key, partial)
-        sessions = [(date(2026, 10, 30), pd.Timestamp("2026-10-30 20:00:00+00:00"))]
+        sessions = [(session_day, market_close)]
 
         with (
             patch(
                 "cached_yfinance.client._recent_completed_nyse_sessions",
                 return_value=sessions,
             ),
+            patch.object(client, "_fetch_and_store_missing", return_value=[]),
             patch("yfinance.download", return_value=complete) as upstream,
         ):
             result = client.download(
-                "SPCX", start="2026-10-30", end="2026-10-31", interval="1m"
+                "SPCX",
+                start=session_day.isoformat(),
+                end=(session_day + timedelta(days=1)).isoformat(),
+                interval="1m",
             )
 
         pd.testing.assert_frame_equal(cache.load(key), complete)
@@ -455,23 +462,31 @@ class TestCachedYFClient:
         self, cache: FileSystemCache
     ) -> None:
         client = CachedYFClient(cache)
-        key = CacheKey("SPCX", "1m", date(2026, 10, 30))
+        session_day, market_close = _recent_completed_nyse_sessions(
+            pd.Timestamp.now(tz="UTC")
+        )[-1]
+        stale_bar = market_close - pd.Timedelta(minutes=87)
+        key = CacheKey("SPCX", "1m", session_day)
         partial = pd.DataFrame(
             {"Close": [100.0]},
-            index=pd.DatetimeIndex(["2026-10-30 18:33:00+00:00"]),
+            index=pd.DatetimeIndex([stale_bar]),
         )
         cache.store(key, partial)
-        sessions = [(date(2026, 10, 30), pd.Timestamp("2026-10-30 20:00:00+00:00"))]
+        sessions = [(session_day, market_close)]
 
         with (
             patch(
                 "cached_yfinance.client._recent_completed_nyse_sessions",
                 return_value=sessions,
             ),
+            patch.object(client, "_fetch_and_store_missing", return_value=[]),
             patch("yfinance.download", return_value=partial) as upstream,
         ):
             result = client.download(
-                "SPCX", start="2026-10-30", end="2026-10-31", interval="1m"
+                "SPCX",
+                start=session_day.isoformat(),
+                end=(session_day + timedelta(days=1)).isoformat(),
+                interval="1m",
             )
 
         upstream.assert_called_once()
