@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from cached_yfinance.cache import CacheKey
+from cached_yfinance.client import _merge_dataframes
 from cached_yfinance.repair import fetch_yahoo_session, repair_gap
 from tools import cache_gap_check, cache_gap_repair
 
@@ -421,8 +422,10 @@ def test_provider_fetch_error_still_fails_job(monkeypatch, tmp_path, capsys) -> 
 def test_yahoo_session_preserves_archive_columns(monkeypatch) -> None:
     day = date(2026, 10, 30)
     session = pd.DataFrame(
-        {"Open": [99.0], "Close": [100.0]},
-        index=pd.DatetimeIndex(["2026-10-30 09:30"], tz="America/New_York"),
+        {"Open": [99.0, 100.0], "Close": [100.0, 101.0]},
+        index=pd.DatetimeIndex(
+            ["2026-10-30 09:30", "2026-10-30 09:31"], tz="America/New_York"
+        ),
     )
 
     class Ticker:
@@ -431,14 +434,54 @@ def test_yahoo_session_preserves_archive_columns(monkeypatch) -> None:
             assert kwargs["end"] == "2026-10-31"
             assert kwargs["interval"] == "1m"
             assert kwargs["auto_adjust"] is False
+            assert kwargs["actions"] is False
             assert kwargs["raise_errors"] is True
             return session.copy()
 
     monkeypatch.setattr("yfinance.Ticker", lambda symbol: Ticker())
-    fetched = fetch_yahoo_session("IWM", day, "1m")
+    fetched = fetch_yahoo_session("iwm", day, "1m")
     assert fetched.columns.names == ["Price", "Ticker"]
     assert list(fetched.columns) == [("Open", "IWM"), ("Close", "IWM")]
     pd.testing.assert_index_equal(fetched.index, session.index)
+
+    archive = pd.DataFrame(
+        [[99.0, 100.0]],
+        index=session.index[:1],
+        columns=fetched.columns,
+    )
+    cache = MemoryCache({CacheKey("iwm", "1m", day): archive})
+    outcome = repair_gap(cache, "iwm", day, "1m", fetch_yahoo_session)
+    assert outcome.error is None
+    assert (outcome.before_missing, outcome.after_missing) == (389, 388)
+    assert cache.stores == 1
+
+
+def test_yahoo_daily_session_matches_archive_timezone(monkeypatch) -> None:
+    day = date(2026, 10, 30)
+    session = pd.DataFrame(
+        {"Close": [100.0]},
+        index=pd.DatetimeIndex(["2026-10-30"], tz="America/New_York"),
+    )
+
+    class Ticker:
+        def history(self, **kwargs):
+            assert kwargs["actions"] is False
+            return session.copy()
+
+    monkeypatch.setattr("yfinance.Ticker", lambda symbol: Ticker())
+    fetched = fetch_yahoo_session("IWM", day, "1d")
+    assert fetched.index.tz is None
+    assert fetched.index[0] == pd.Timestamp("2026-10-30")
+    previous = pd.DataFrame(
+        [[99.0]],
+        index=pd.DatetimeIndex(["2026-10-29"]),
+        columns=fetched.columns,
+    )
+    merged = _merge_dataframes([previous, fetched])
+    assert list(merged.index) == [
+        pd.Timestamp("2026-10-29"),
+        pd.Timestamp("2026-10-30"),
+    ]
 
 
 def test_cache_write_failure_is_operational_not_provider_missing(

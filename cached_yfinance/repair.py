@@ -124,11 +124,14 @@ def fetch_yahoo_session(symbol: str, day: date, interval: str) -> pd.DataFrame:
         end=(day + timedelta(days=1)).isoformat(),
         interval=interval,
         auto_adjust=False,
+        actions=False,
         raise_errors=True,
     )
+    if interval == "1d" and isinstance(frame.index, pd.DatetimeIndex):
+        frame.index = frame.index.tz_localize(None)
     # The archive is populated by yf.download, whose single-ticker columns
     # have a (Price, Ticker) index. Ticker.history returns flat columns.
     frame.columns = pd.MultiIndex.from_product(
-        [frame.columns, [symbol]], names=["Price", "Ticker"]
+        [frame.columns, [symbol.upper()]], names=["Price", "Ticker"]
     )
     return frame
