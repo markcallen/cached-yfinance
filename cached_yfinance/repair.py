@@ -117,12 +117,18 @@ def fetch_yahoo_session(symbol: str, day: date, interval: str) -> pd.DataFrame:
     """Fetch one session so intraday provider limits do not truncate the request."""
     import yfinance as yf
 
-    return yf.download(
-        symbol,
+    # yf.download swallows request errors and returns an empty frame, which
+    # would make an outage indistinguishable from a genuine missing bar.
+    frame = yf.Ticker(symbol).history(
         start=day.isoformat(),
         end=(day + timedelta(days=1)).isoformat(),
         interval=interval,
         auto_adjust=False,
-        progress=False,
-        threads=False,
+        raise_errors=True,
     )
+    # The archive is populated by yf.download, whose single-ticker columns
+    # have a (Price, Ticker) index. Ticker.history returns flat columns.
+    frame.columns = pd.MultiIndex.from_product(
+        [frame.columns, [symbol]], names=["Price", "Ticker"]
+    )
+    return frame

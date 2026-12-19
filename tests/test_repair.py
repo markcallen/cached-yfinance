@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from cached_yfinance.cache import CacheKey
-from cached_yfinance.repair import repair_gap
+from cached_yfinance.repair import fetch_yahoo_session, repair_gap
 from tools import cache_gap_check, cache_gap_repair
 
 
@@ -400,10 +400,12 @@ def test_provider_fetch_error_still_fails_job(monkeypatch, tmp_path, capsys) -> 
     )
     monkeypatch.setattr(cache_gap_repair, "create_cache", lambda _: MemoryCache({}))
 
-    def fetch_error(*_):
-        raise ConnectionError("Yahoo request timed out")
+    class FailingTicker:
+        def history(self, **kwargs):
+            assert kwargs["raise_errors"] is True
+            raise ConnectionError("Yahoo request timed out")
 
-    monkeypatch.setattr(cache_gap_repair, "fetch_yahoo_session", fetch_error)
+    monkeypatch.setattr("yfinance.Ticker", lambda symbol: FailingTicker())
     assert (
         cache_gap_repair.main(
             ["--config", str(config), "--report", str(report)], now=now
@@ -414,6 +416,29 @@ def test_provider_fetch_error_still_fails_job(monkeypatch, tmp_path, capsys) -> 
     assert "operational_error=1" in output
     assert "provider_missing=0" in output
     assert "WARNING: Gap repair left" not in output
+
+
+def test_yahoo_session_preserves_archive_columns(monkeypatch) -> None:
+    day = date(2026, 10, 30)
+    session = pd.DataFrame(
+        {"Open": [99.0], "Close": [100.0]},
+        index=pd.DatetimeIndex(["2026-10-30 09:30"], tz="America/New_York"),
+    )
+
+    class Ticker:
+        def history(self, **kwargs):
+            assert kwargs["start"] == "2026-10-30"
+            assert kwargs["end"] == "2026-10-31"
+            assert kwargs["interval"] == "1m"
+            assert kwargs["auto_adjust"] is False
+            assert kwargs["raise_errors"] is True
+            return session.copy()
+
+    monkeypatch.setattr("yfinance.Ticker", lambda symbol: Ticker())
+    fetched = fetch_yahoo_session("IWM", day, "1m")
+    assert fetched.columns.names == ["Price", "Ticker"]
+    assert list(fetched.columns) == [("Open", "IWM"), ("Close", "IWM")]
+    pd.testing.assert_index_equal(fetched.index, session.index)
 
 
 def test_cache_write_failure_is_operational_not_provider_missing(
