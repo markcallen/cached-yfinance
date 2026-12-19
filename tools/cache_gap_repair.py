@@ -135,7 +135,14 @@ def main(argv: Sequence[str] | None = None, *, now: datetime | None = None) -> i
         f"provider_missing={provider_missing} "
         f"operational_error={operational_error} deferred={deferred}"
     )
-    return 1 if unresolved or deferred else 0
+    if provider_missing or provider_unavailable:
+        print(
+            "WARNING: Gap repair left "
+            f"{provider_missing + provider_unavailable} ticker-sessions unresolved "
+            "because Yahoo has no usable bars or the session is outside its "
+            "retrieval window"
+        )
+    return 1 if operational_error or deferred else 0
 
 
 if __name__ == "__main__":
